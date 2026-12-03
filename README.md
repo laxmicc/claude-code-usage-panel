@@ -1,13 +1,14 @@
 # Claude Code Usage Panel
 
 A customized Claude Code statusline — a compact two-line panel showing your model,
-reasoning effort, project, context-window usage, token count, session time, and a
-live **5-hour / 7-day rate-limit quota** with pace tracking. Pure Bash + `jq`,
-single file, no Node.js.
+reasoning effort, full project path, git branch and remote, context-window usage,
+token count, session time, and a live **5-hour / 7-day rate-limit quota** with pace
+tracking. Pure Bash + `jq`, single file, no Node.js.
 
 > **Customized fork of [Astro-Han/claude-pace](https://github.com/Astro-Han/claude-pace).**
 > See [`LICENSE`](LICENSE) for the original license. This fork adds: per-model and
-> per-effort colors, a used/total **token counter**, a **session wall-clock**, a
+> per-effort colors, a used/total **token counter**, a **session wall-clock**, the
+> **full project path** (instead of just the folder name), the **git remote address**, a
 > bold-**amber** highlight for the project path and token count, theme-aware
 > coloring (ANSI palette where it adapts, hand-picked truecolor where the palette
 > is too dim on dark), and a Windows Git-Bash CRLF/alignment fix.
@@ -15,8 +16,8 @@ single file, no Node.js.
 ## Preview
 
 ```
-Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -1805 · github.com/laxmicc/Trading-Codebase · 15h4m
-▓▓░░░░░░░░  4%  35.4k/1M  |  5h 56% ↓22% 1h   7d 37% ↓31% 2d
+Opus 5.5 (1M) xhigh  |  D:\1_MyProjects\Trading-Codebase (feat/sqx-bridge) 19f +1543 -1805 · 15h4m · github.com/you/Trading-Codebase
+▓▓░░░░░░░░ 4% 35.4k/1M  |  5h 56% ↓22% 1h  7d 37% ↓31% 2d
 ```
 
 ---
@@ -27,15 +28,15 @@ Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -18
 
 | Element | Meaning |
 |---|---|
-| `Opus 4.8 (1M)` | Active **model** + its **context-window size** (`1M` = 1,000,000 tokens). Color = model family (see legend). |
+| `Opus 5.5 (1M)` | Active **model** + its **context-window size** (`1M` = 1,000,000 tokens). Color = model family (see legend). |
 | `xhigh` | Reasoning **effort level** (`low` / `medium` / `high` / `xhigh` / `max`). Color = heat gradient. |
 | `\|` | Separator (dim) between the identity (left) and project (right) sections. |
-| `D:\…\Trading-Codebase` | **Project folder** (your working dir), shown in **bold amber** as the focal point. Full path appears on Windows because backslash paths have no `/` to trim. |
+| `D:\1_MyProjects\Trading-Codebase` | **Full path of the session's current folder**, in **bold amber** as the focal point. It follows Claude Code's `current_dir`, so start Claude inside a project to see it (a session started in `D:\` shows just `D:\`). Windows paths keep native backslashes; Git Bash `/d/...` paths are shown as `D:\...`. |
 | `(feat/sqx-bridge)` | Current **git branch**. |
 | `19f` | **Files changed** in the working tree (uncommitted, vs `HEAD`). |
 | `+1543` / `-1805` | Lines **added** (green) / **removed** (red) in that uncommitted diff. |
-| `· github.com/laxmicc/Trading-Codebase` | **Git remote** — where the local folder is pushed (`origin`, else the first remote), shortened to `host/owner/repo` (dim). Any credentials in the URL are stripped. Hidden when the folder has no remote. |
 | `· 15h4m` | **Session wall-clock** — how long this Claude Code session has run (cyan = time info). |
+| `· github.com/you/Trading-Codebase` | **Git remote address** (`origin`, else the first remote), shortened to `host/owner/repo` (azure). Embedded credentials are never shown. Hidden outside git repos or when there is no remote. |
 
 ### Line 2 — Budget & Usage
 
@@ -64,6 +65,7 @@ Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -18
 | **Pace arrow** | green ↓ = under pace (good) · red ↑ = over pace (slow down) |
 | **Bold amber** | project path + token counter (the two "find-it-fast" numbers) |
 | **Cyan** | time info — session clock, reset countdowns |
+| **Azure** | git remote address |
 | **Dim** | separators |
 
 Colors use the terminal's ANSI palette (which your theme remaps for light/dark)
@@ -101,10 +103,11 @@ irm https://raw.githubusercontent.com/laxmicc/claude-code-usage-panel/main/insta
 ```
 
 [`install.ps1`](install.ps1) installs Git for Windows and `jq` via `winget` if they're
-missing, downloads the script to `%USERPROFILE%\.claude\statusline.sh`, backs up
-`settings.json` to `settings.json.bak`, and sets `statusLine` — your other settings are
-kept. Safe to re-run (also how you update). Then restart Claude Code; if Git or `jq` was
-just installed, open a new terminal first.
+missing, downloads the script to `%USERPROFILE%\.claude\statusline.sh` (keeping the
+previous one as `statusline.sh.bak`), backs up `settings.json` to `settings.json.bak`,
+and sets `statusLine` with the script path quoted, so profile folders with spaces work.
+Your other settings are kept. Safe to re-run (also how you update). Then restart Claude
+Code; if Git or `jq` was just installed, open a new terminal first.
 
 ### Manual install (macOS / Linux / Windows)
 
@@ -135,8 +138,8 @@ winget install jqlang.jq # Windows
 // macOS / Linux
 "statusLine": { "type": "command", "command": "~/.claude/statusline.sh" }
 
-// Windows
-"statusLine": { "type": "command", "command": "bash C:/Users/<you>/.claude/statusline.sh" }
+// Windows (keep the inner quotes: profile folders can contain spaces)
+"statusLine": { "type": "command", "command": "bash \"C:/Users/<you>/.claude/statusline.sh\"" }
 ```
 
 Restart Claude Code (or wait for the next status refresh).
