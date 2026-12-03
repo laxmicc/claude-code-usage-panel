@@ -82,33 +82,32 @@ _minutes_until() {
   ((mins < 0)) && mins=0
   printf '%s\n' "$mins"
 }
-# Sets RU to a display form of the repo's remote URL: origin if present, else
-# the first remote. https://user:token@github.com/o/r.git and
-# git@github.com:o/r.git both become github.com/o/r. Credentials are always
-# dropped, and control characters are stripped so a crafted URL cannot inject
-# terminal escapes or the cache field separator.
-_collect_git_remote() {
-  local k v orig
-  RU=""
-  while read -r k v; do
-    [ -z "$RU" ] && RU="$v"
-    [ "$k" = "remote.origin.url" ] && {
-      RU="$v"
-      break
-    }
-  done < <(git -C "$DIR" --no-optional-locks config --get-regexp '^remote\..*\.url$' 2>/dev/null)
-  RU=${RU//[[:cntrl:]]/}
-  [ -n "$RU" ] || return 0
-  orig="$RU"
-  RU=${RU#*://}
-  # Drop user[:password]@ only when the @ sits in the host part.
-  [[ "${RU%%/*}" == *@* ]] && RU=${RU#*@}
-  RU=${RU%/}
-  RU=${RU%.git}
-  # scp-style host:path -> host/path (not for URLs or C:/ drive paths).
-  if [[ "$orig" != *://* && "$RU" =~ ^([^/:]{2,}):(.*)$ ]]; then
-    RU="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+# Shortens a git remote URL to "host/owner/repo" for display. Credentials in
+# the URL (https://user:token@host/...) are always dropped so a token can never
+# reach the terminal. Local-path remotes are shown as-is.
+#   https://user:tok@github.com/o/r.git -> github.com/o/r
+#   git@github.com:o/r.git              -> github.com/o/r
+#   ssh://git@host:22/o/r.git           -> host/o/r
+_fmt_remote() {
+  local u="$1" auth path
+  u=${u//[^[:print:]]/} # drop CR and any control bytes
+  [ -n "$u" ] || return
+  if [[ "$u" == *://* ]]; then
+    u=${u#*://}
+    auth=${u%%/*}
+    path=${u#"$auth"}
+    auth=${auth##*@}
+    auth=${auth%%:*}
+    u="${auth}${path}"
+  elif [[ "$u" =~ ^[^/]+@[^/:]+: ]]; then # scp-like: user@host:path
+    auth=${u%%:*}
+    path=${u#*:}
+    u="${auth##*@}/${path#/}"
   fi
+  u=${u%/}
+  u=${u%.git}
+  ((${#u} > 60)) && u="…${u: -59}"
+  printf '%s' "$u"
 }
 # Collects live Git metadata for DIR. On non-repos, leaves defaults in place
 # and returns non-zero so callers can decide whether to cache the empty result.
@@ -116,7 +115,11 @@ _collect_git_info() {
   BR="" FC=0 AD=0 DL=0 RU=""
   git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 || return 1
   BR=$(git -C "$DIR" --no-optional-locks branch --show-current 2>/dev/null)
-  _collect_git_remote
+  # Remote: prefer "origin", else the first configured remote.
+  local rn
+  rn=$(git -C "$DIR" remote 2>/dev/null)
+  if [[ $'\n'"$rn"$'\n' == *$'\n'origin$'\n'* ]]; then rn=origin; else rn=${rn%%$'\n'*}; fi
+  [ -n "$rn" ] && RU=$(_fmt_remote "$(git -C "$DIR" remote get-url "$rn" 2>/dev/null)")
   while IFS=$'\t' read -r a d _; do
     # Skip binary files (reported as "-" instead of a number).
     [[ "$a" =~ ^[0-9]+$ ]] || continue
