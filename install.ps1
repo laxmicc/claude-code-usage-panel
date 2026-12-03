@@ -3,9 +3,11 @@
 #   irm https://raw.githubusercontent.com/laxmicc/claude-code-usage-panel/main/install.ps1 | iex
 #
 # 1. Installs Git for Windows (provides bash) and jq via winget, if missing.
-# 2. Downloads usage-panel.sh to %USERPROFILE%\.claude\statusline.sh.
+# 2. Downloads usage-panel.sh to %USERPROFILE%\.claude\statusline.sh
+#    (an existing statusline.sh is first backed up to statusline.sh.bak).
 # 3. Backs up settings.json to settings.json.bak, then sets "statusLine"
-#    (every other setting is kept as-is).
+#    (every other setting is kept as-is). The script path is quoted, so
+#    user folders with spaces (C:\Users\First Last) work.
 #
 # Works in Windows PowerShell 5.1 and PowerShell 7+. Safe to re-run.
 # Wrapped in a script block so nothing leaks into your session when piped to iex.
@@ -34,8 +36,16 @@
         $installed = $true
     }
 
+    # Download to a temp name first so a failed download never clobbers a
+    # working status line; keep the previous script as statusline.sh.bak.
     Write-Host "Downloading usage-panel.sh -> $target"
-    Invoke-WebRequest -UseBasicParsing $scriptUrl -OutFile $target
+    $download = "$target.download"
+    Invoke-WebRequest -UseBasicParsing $scriptUrl -OutFile $download
+    if (Test-Path $target) {
+        Copy-Item $target "$target.bak" -Force
+        Write-Host "Backed up previous statusline.sh -> statusline.sh.bak"
+    }
+    Move-Item -Force $download $target
 
     if (Test-Path $settings) {
         Copy-Item $settings "$settings.bak" -Force
@@ -46,8 +56,9 @@
         $cfg = [pscustomobject]@{}
     }
 
-    # Forward slashes: the command runs under bash.
-    $command = 'bash ' + ($target -replace '\\', '/')
+    # Forward slashes: the command runs under bash. Quoted: profile folders
+    # can contain spaces, which would otherwise split the path.
+    $command = 'bash "' + ($target -replace '\\', '/') + '"'
     $cfg | Add-Member -Force -NotePropertyName statusLine -NotePropertyValue ([pscustomobject]@{ type = 'command'; command = $command })
 
     # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}
