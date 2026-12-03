@@ -15,7 +15,7 @@ single file, no Node.js.
 ## Preview
 
 ```
-Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -1805 · 15h4m
+Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -1805 · github.com/laxmicc/Trading-Codebase · 15h4m
 ▓▓░░░░░░░░  4%  35.4k/1M  |  5h 56% ↓22% 1h   7d 37% ↓31% 2d
 ```
 
@@ -34,6 +34,7 @@ Opus 4.8 (1M)  xhigh  |  D:\…\Trading-Codebase (feat/sqx-bridge) 19f +1543 -18
 | `(feat/sqx-bridge)` | Current **git branch**. |
 | `19f` | **Files changed** in the working tree (uncommitted, vs `HEAD`). |
 | `+1543` / `-1805` | Lines **added** (green) / **removed** (red) in that uncommitted diff. |
+| `· github.com/laxmicc/Trading-Codebase` | **Git remote** — where the local folder is pushed (`origin`, else the first remote), shortened to `host/owner/repo` (dim). Any credentials in the URL are stripped. Hidden when the folder has no remote. |
 | `· 15h4m` | **Session wall-clock** — how long this Claude Code session has run (cyan = time info). |
 
 ### Line 2 — Budget & Usage
