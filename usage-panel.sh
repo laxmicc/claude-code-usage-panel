@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code statusline plugin
-# Line1: model (ctx) effort | project (branch) Nf +A -D
+# Line1: model (ctx) effort | project (branch) Nf +A -D · host/owner/repo · duration
 # Line2: bar PCT% CL | 5h used% [⇡⇣pace] countdown  7d used% [⇡⇣pace] countdown
 
 # Disable glob expansion so unquoted vars with wildcards (e.g. DIR paths)
@@ -79,12 +79,44 @@ _minutes_until() {
   ((mins < 0)) && mins=0
   printf '%s\n' "$mins"
 }
+# Shortens a git remote URL to "host/owner/repo" for display. Credentials in
+# the URL (https://user:token@host/...) are always dropped so a token can never
+# reach the terminal. Local-path remotes are shown as-is.
+#   https://user:tok@github.com/o/r.git -> github.com/o/r
+#   git@github.com:o/r.git              -> github.com/o/r
+#   ssh://git@host:22/o/r.git           -> host/o/r
+_fmt_remote() {
+  local u="$1" auth path
+  u=${u//[^[:print:]]/} # drop CR and any control bytes
+  [ -n "$u" ] || return
+  if [[ "$u" == *://* ]]; then
+    u=${u#*://}
+    auth=${u%%/*}
+    path=${u#"$auth"}
+    auth=${auth##*@}
+    auth=${auth%%:*}
+    u="${auth}${path}"
+  elif [[ "$u" =~ ^[^/]+@[^/:]+: ]]; then # scp-like: user@host:path
+    auth=${u%%:*}
+    path=${u#*:}
+    u="${auth##*@}/${path#/}"
+  fi
+  u=${u%/}
+  u=${u%.git}
+  ((${#u} > 60)) && u="…${u: -59}"
+  printf '%s' "$u"
+}
 # Collects live Git metadata for DIR. On non-repos, leaves defaults in place
 # and returns non-zero so callers can decide whether to cache the empty result.
 _collect_git_info() {
-  BR="" FC=0 AD=0 DL=0
+  BR="" FC=0 AD=0 DL=0 RU=""
   git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 || return 1
   BR=$(git -C "$DIR" --no-optional-locks branch --show-current 2>/dev/null)
+  # Remote: prefer "origin", else the first configured remote.
+  local rn
+  rn=$(git -C "$DIR" remote 2>/dev/null)
+  if [[ $'\n'"$rn"$'\n' == *$'\n'origin$'\n'* ]]; then rn=origin; else rn=${rn%%$'\n'*}; fi
+  [ -n "$rn" ] && RU=$(_fmt_remote "$(git -C "$DIR" remote get-url "$rn" 2>/dev/null)")
   while IFS=$'\t' read -r a d _; do
     # Skip binary files (reported as "-" instead of a number).
     [[ "$a" =~ ^[0-9]+$ ]] || continue
@@ -209,25 +241,27 @@ for ((i = F; i < 10; i++)); do BAR+='░'; done
 # ── Git Info (5s cache, atomic write) ──
 # Cache key encodes DIR so concurrent sessions in different repos don't clash.
 # Atomic write: write to a temp file first, then mv to avoid partial reads.
-BR="" FC=0 AD=0 DL=0
+BR="" FC=0 AD=0 DL=0 RU=""
 if [[ "$CACHE_OK" == "1" ]]; then
   GC="${_CD}/claude-sl-git-$(printf '%s' "$DIR" | { shasum 2>/dev/null || sha1sum; } | cut -c1-16)"
   if _stale "$GC" 5; then
     if _collect_git_info; then
-      _write_cache_record "$GC" "$BR" "$FC" "$AD" "$DL"
+      _write_cache_record "$GC" "$BR" "$FC" "$AD" "$DL" "$RU"
     else
-      _write_cache_record "$GC" "" "" "" ""
+      _write_cache_record "$GC" "" "" "" "" ""
     fi
   elif _load_cache_record_file "$GC"; then
     BR=${CACHE_FIELDS[0]:-}
     FC=${CACHE_FIELDS[1]:-}
     AD=${CACHE_FIELDS[2]:-}
     DL=${CACHE_FIELDS[3]:-}
+    RU=${CACHE_FIELDS[4]:-}
   fi
   # Reject cache corruption before arithmetic or terminal output formatting.
   [[ "$FC" =~ ^[0-9]+$ ]] || FC=0
   [[ "$AD" =~ ^[0-9]+$ ]] || AD=0
   [[ "$DL" =~ ^[0-9]+$ ]] || DL=0
+  RU=${RU//[^[:print:]]/}
 else
   _collect_git_info || true
 fi
@@ -254,6 +288,8 @@ elif [[ "$IS_WT" == "1" ]]; then
   # Detached HEAD in worktree: show repo/worktree to preserve identity
   L1R="${B}${YL}${_REPO}/${_WT_NAME}${N}"
 fi
+# Git remote (dim) next to the local project path.
+[ -n "$RU" ] && L1R+=" ${D}· ${RU}${N}"
 
 # ── Session wall-clock (cost.total_duration_ms) → appended dim on line 1 ──
 _fmt_dur() {
