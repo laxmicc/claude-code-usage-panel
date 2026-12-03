@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Claude Code statusline plugin
-# Line1: model (ctx) effort | project (branch) Nf +A -D
+# Line1: model (ctx) effort | full path (branch) Nf +A -D · time · git remote
 # Line2: bar PCT% CL | 5h used% [⇡⇣pace] countdown  7d used% [⇡⇣pace] countdown
 
 # Disable glob expansion so unquoted vars with wildcards (e.g. DIR paths)
@@ -82,12 +82,41 @@ _minutes_until() {
   ((mins < 0)) && mins=0
   printf '%s\n' "$mins"
 }
+# Sets RU to a display form of the repo's remote URL: origin if present, else
+# the first remote. https://user:token@github.com/o/r.git and
+# git@github.com:o/r.git both become github.com/o/r. Credentials are always
+# dropped, and control characters are stripped so a crafted URL cannot inject
+# terminal escapes or the cache field separator.
+_collect_git_remote() {
+  local k v orig
+  RU=""
+  while read -r k v; do
+    [ -z "$RU" ] && RU="$v"
+    [ "$k" = "remote.origin.url" ] && {
+      RU="$v"
+      break
+    }
+  done < <(git -C "$DIR" --no-optional-locks config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+  RU=${RU//[[:cntrl:]]/}
+  [ -n "$RU" ] || return 0
+  orig="$RU"
+  RU=${RU#*://}
+  # Drop user[:password]@ only when the @ sits in the host part.
+  [[ "${RU%%/*}" == *@* ]] && RU=${RU#*@}
+  RU=${RU%/}
+  RU=${RU%.git}
+  # scp-style host:path -> host/path (not for URLs or C:/ drive paths).
+  if [[ "$orig" != *://* && "$RU" =~ ^([^/:]{2,}):(.*)$ ]]; then
+    RU="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+  fi
+}
 # Collects live Git metadata for DIR. On non-repos, leaves defaults in place
 # and returns non-zero so callers can decide whether to cache the empty result.
 _collect_git_info() {
-  BR="" FC=0 AD=0 DL=0
+  BR="" FC=0 AD=0 DL=0 RU=""
   git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 || return 1
   BR=$(git -C "$DIR" --no-optional-locks branch --show-current 2>/dev/null)
+  _collect_git_remote
   while IFS=$'\t' read -r a d _; do
     # Skip binary files (reported as "-" instead of a number).
     [[ "$a" =~ ^[0-9]+$ ]] || continue
@@ -113,19 +142,18 @@ done
 _stale() { [ ! -f "$1" ] || [ $((NOW - $(stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0))) -gt "$2" ]; }
 
 # ── Parse stdin + settings in one jq call ──
-# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG SNAME
-# SNAME (session_name, set by /rename) is last: an unnamed session yields an
-# empty trailing field, which read leaves empty without shifting the others.
+# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG
+# DIR is the session's current working directory (falls back to project_dir).
 # Read settings into a shell var rather than process substitution so the jq
 # --argjson path works on Windows Git Bash (where /proc/<pid>/fd/N used by
 # <(...) is unavailable and --slurpfile silently fails, yielding empty fields).
 HAS_RL=0
 _SETTINGS=$(cat "$HOME/.claude/settings.json" 2>/dev/null)
 echo "$_SETTINGS" | jq -e . >/dev/null 2>&1 || _SETTINGS='{}'
-IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG SNAME < <(
+IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG < <(
   jq -r --argjson cfg "$_SETTINGS" \
     'def mkey: ascii_downcase|sub("\\[1m\\]$";"")|sub("^.*anthropic\\.";"")|sub("(@.*|-v[0-9]+(:[0-9]+)?)$";"")|sub("-[0-9]{8}$";"");
-    [(.model.display_name//"?"),(.workspace.project_dir//"."|gsub("\\\\";"/")),
+    [(.model.display_name//"?"),(.workspace.current_dir//.cwd//.workspace.project_dir//"."|gsub("\\\\";"/")),
     (.context_window.used_percentage//0|floor),(.context_window.context_window_size//0),
     (.cost.total_cost_usd//0),
     (.effort.level//$cfg.effortLevel//"default"),
@@ -138,14 +166,11 @@ IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG 
     (if (.context_window.total_input_tokens|type)=="number" then (.context_window.total_input_tokens|floor) else -1 end),
     ((.model.id//""|mkey) as $id
       | ([$cfg.modelSettings//{}|objects|to_entries[]|select((.key|mkey)==$id)|.value|objects|.autoCompactWindow|values][0]
-        // $cfg.autoCompactWindow) | if type=="number" then floor else 0 end),
-    (.session_name//""|gsub("[\\t\\r\\n]";" "))]|@tsv' <<<"$input"
+        // $cfg.autoCompactWindow) | if type=="number" then floor else 0 end)]|@tsv' <<<"$input"
 )
 case "${EFF:-default}" in low) EF='low' ;; high) EF='high' ;; xhigh) EF='xhigh' ;; max) EF='max' ;; *) EF='medium' ;; esac
 # jq.exe on Windows emits CRLF, so `read` leaves a trailing CR on the last TSV
-# field. Strip it from SNAME, and from the numeric fields defensively, or
-# numeric guards silently fail.
-SNAME=${SNAME%$'\r'}
+# field (ACW_CFG). Strip it (and TIN, defensively) or numeric guards silently fail.
 ACW_CFG=${ACW_CFG%$'\r'}
 TIN=${TIN%$'\r'}
 
@@ -227,20 +252,22 @@ for ((i = F; i < 10; i++)); do BAR+='░'; done
 # Cache key encodes DIR so concurrent sessions in different repos don't clash.
 # Records are disposable: anything unreadable or torn falls through to the
 # sanitizing guards below and is recomputed on the next run.
-BR="" FC=0 AD=0 DL=0
+BR="" FC=0 AD=0 DL=0 RU=""
 if [[ "$CACHE_OK" == "1" ]]; then
   GC="${_CD}/claude-sl-git-$(printf '%s' "$DIR" | { shasum 2>/dev/null || sha1sum; } | cut -c1-16)"
   if _stale "$GC" 5; then
     if _collect_git_info; then
-      _write_cache_record "$GC" "$BR" "$FC" "$AD" "$DL"
+      _write_cache_record "$GC" "$BR" "$FC" "$AD" "$DL" "$RU"
     else
-      _write_cache_record "$GC" "" "" "" ""
+      _write_cache_record "$GC" "" "" "" "" ""
     fi
   elif _load_cache_record_file "$GC"; then
     BR=${CACHE_FIELDS[0]:-}
     FC=${CACHE_FIELDS[1]:-}
     AD=${CACHE_FIELDS[2]:-}
     DL=${CACHE_FIELDS[3]:-}
+    RU=${CACHE_FIELDS[4]:-}
+    RU=${RU//[[:cntrl:]]/}
   fi
   # Reject cache corruption before arithmetic or terminal output formatting.
   [[ "$FC" =~ ^[0-9]+$ ]] || FC=0
@@ -256,6 +283,10 @@ fi
 # slashes above (for git and the worktree match); show Windows drive paths
 # with native backslashes again. Worktree: save repo name explicitly.
 PN="$DIR"
+# Git Bash style /d/foo -> D:/foo, so both spellings display the same.
+if [[ "$PN" =~ ^/([A-Za-z])(/.*)?$ ]] && [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+  PN="${BASH_REMATCH[1]^^}:${BASH_REMATCH[2]:-/}"
+fi
 [[ "$PN" =~ ^[A-Za-z]:/ ]] && PN="${PN//\//\\}"
 IS_WT=0 _REPO=""
 if [[ "${DIR/#$HOME/\~}" =~ /([^/]+)/\.claude/worktrees/([^/]+) ]]; then
@@ -287,13 +318,10 @@ _fmt_dur() {
   elif ((s >= 60)); then printf '%dm' $((s / 60))
   else printf '%ds' "$s"; fi
 }
-# Session name (from /rename), bold azure, capped at 30 chars.
-if [ -n "$SNAME" ]; then
-  ((${#SNAME} > 30)) && SNAME="${SNAME:0:29}…"
-  L1R+=" ${C}·${N} ${B}${BL}${SNAME}${N}"
-fi
 _DUR=$(_fmt_dur "$DUR")
 [ -n "$_DUR" ] && L1R+=" ${C}· ${_DUR}${N}"
+# Git remote address (e.g. github.com/owner/repo), azure, after the wall-clock.
+[ -n "$RU" ] && L1R+=" ${C}·${N} ${BL}${RU}${N}"
 
 # Usage data: read stdin rate_limits when available. When absent we show
 # placeholders and the session cost instead of falling back to a possibly stale
