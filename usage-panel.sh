@@ -246,8 +246,12 @@ else
 fi
 
 # ── Project Name + Line 1 Right Section ──
-# Extract project name. Worktree: save repo name explicitly.
-PN="${DIR##*/}"
+# Show the full project path, not just the folder name, so sessions in
+# same-named folders stay distinguishable. DIR was normalized to forward
+# slashes above (for git and the worktree match); show Windows drive paths
+# with native backslashes again. Worktree: save repo name explicitly.
+PN="$DIR"
+[[ "$PN" =~ ^[A-Za-z]:/ ]] && PN="${PN//\//\\}"
 IS_WT=0 _REPO=""
 if [[ "${DIR/#$HOME/\~}" =~ /([^/]+)/\.claude/worktrees/([^/]+) ]]; then
   IS_WT=1
