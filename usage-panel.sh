@@ -113,14 +113,16 @@ done
 _stale() { [ ! -f "$1" ] || [ $((NOW - $(stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0))) -gt "$2" ]; }
 
 # ── Parse stdin + settings in one jq call ──
-# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG
+# Fields: MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG SNAME
+# SNAME (session_name, set by /rename) is last: an unnamed session yields an
+# empty trailing field, which read leaves empty without shifting the others.
 # Read settings into a shell var rather than process substitution so the jq
 # --argjson path works on Windows Git Bash (where /proc/<pid>/fd/N used by
 # <(...) is unavailable and --slurpfile silently fails, yielding empty fields).
 HAS_RL=0
 _SETTINGS=$(cat "$HOME/.claude/settings.json" 2>/dev/null)
 echo "$_SETTINGS" | jq -e . >/dev/null 2>&1 || _SETTINGS='{}'
-IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG < <(
+IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG SNAME < <(
   jq -r --argjson cfg "$_SETTINGS" \
     'def mkey: ascii_downcase|sub("\\[1m\\]$";"")|sub("^.*anthropic\\.";"")|sub("(@.*|-v[0-9]+(:[0-9]+)?)$";"")|sub("-[0-9]{8}$";"");
     [(.model.display_name//"?"),(.workspace.project_dir//"."|gsub("\\\\";"/")),
@@ -136,11 +138,14 @@ IFS=$'\t' read -r MODEL DIR PCT CTX COST EFF HAS_RL U5 U7 R5 R7 DUR TIN ACW_CFG 
     (if (.context_window.total_input_tokens|type)=="number" then (.context_window.total_input_tokens|floor) else -1 end),
     ((.model.id//""|mkey) as $id
       | ([$cfg.modelSettings//{}|objects|to_entries[]|select((.key|mkey)==$id)|.value|objects|.autoCompactWindow|values][0]
-        // $cfg.autoCompactWindow) | if type=="number" then floor else 0 end)]|@tsv' <<<"$input"
+        // $cfg.autoCompactWindow) | if type=="number" then floor else 0 end),
+    (.session_name//""|gsub("[\\t\\r\\n]";" "))]|@tsv' <<<"$input"
 )
 case "${EFF:-default}" in low) EF='low' ;; high) EF='high' ;; xhigh) EF='xhigh' ;; max) EF='max' ;; *) EF='medium' ;; esac
 # jq.exe on Windows emits CRLF, so `read` leaves a trailing CR on the last TSV
-# field (ACW_CFG). Strip it (and TIN, defensively) or numeric guards silently fail.
+# field. Strip it from SNAME, and from the numeric fields defensively, or
+# numeric guards silently fail.
+SNAME=${SNAME%$'\r'}
 ACW_CFG=${ACW_CFG%$'\r'}
 TIN=${TIN%$'\r'}
 
@@ -282,6 +287,11 @@ _fmt_dur() {
   elif ((s >= 60)); then printf '%dm' $((s / 60))
   else printf '%ds' "$s"; fi
 }
+# Session name (from /rename), bold azure, capped at 30 chars.
+if [ -n "$SNAME" ]; then
+  ((${#SNAME} > 30)) && SNAME="${SNAME:0:29}…"
+  L1R+=" ${C}·${N} ${B}${BL}${SNAME}${N}"
+fi
 _DUR=$(_fmt_dur "$DUR")
 [ -n "$_DUR" ] && L1R+=" ${C}· ${_DUR}${N}"
 
