@@ -91,6 +91,22 @@ the two backgrounds.
 
 Needs **`jq`** and Claude Code **2.1.80+** (for live rate-limit data).
 
+### Windows — one command
+
+In PowerShell (no admin needed):
+
+```powershell
+irm https://raw.githubusercontent.com/laxmicc/claude-code-usage-panel/main/install.ps1 | iex
+```
+
+[`install.ps1`](install.ps1) installs Git for Windows and `jq` via `winget` if they're
+missing, downloads the script to `%USERPROFILE%\.claude\statusline.sh`, backs up
+`settings.json` to `settings.json.bak`, and sets `statusLine` — your other settings are
+kept. Safe to re-run (also how you update). Then restart Claude Code; if Git or `jq` was
+just installed, open a new terminal first.
+
+### Manual install (macOS / Linux / Windows)
+
 **1. Download the script**
 
 ```bash
